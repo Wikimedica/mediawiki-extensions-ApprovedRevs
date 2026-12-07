@@ -85,9 +85,12 @@ class ApprovedRevsHooks {
 	 * Called by updateLinksAfterEdit().
 	 *
 	 * @param Title $title
+	 * @param bool $recursive Whether the update also refreshes the pages that
+	 *   transclude this one: true after an edit, false when the update itself
+	 *   comes from a change to a transcluded page (a template edit).
 	 * @return ?\MediaWiki\Deferred\LinksUpdate\LinksUpdate
 	 */
-	public static function getUpdateForTitle( Title $title ) {
+	public static function getUpdateForTitle( Title $title, $recursive = true ) {
 		if ( !ApprovedRevs::pageIsApprovable( $title ) ) {
 			return null;
 		}
@@ -119,7 +122,7 @@ class ApprovedRevsHooks {
 		$editInfo = $wikiPage->prepareContentForEdit( $content, null, $user );
 		$luClass = class_exists( 'LinksUpdate' ) ? LinksUpdate::class :
 			MediaWiki\Deferred\LinksUpdate\LinksUpdate::class;
-		return new $luClass( $title, $editInfo->output );
+		return new $luClass( $title, $editInfo->output, $recursive );
 	}
 
 	/**
@@ -143,7 +146,20 @@ class ApprovedRevsHooks {
 		RenderedRevision $renderedRevision,
 		array &$updates
 	) {
-		$update = self::getUpdateForTitle( $title );
+		// Keep the recursion of the update being replaced. A refreshLinks job
+		// run because a template changed is not recursive: a recursive
+		// replacement would queue the refresh of every page transcluding
+		// this one again (jobs feeding themselves), and Semantic MediaWiki
+		// takes a recursive update on an unchanged revision for a no-op and
+		// skips it, so the template change never reaches the semantic data.
+		$recursive = true;
+		foreach ( $updates as $existing ) {
+			if ( $existing instanceof LinksUpdate ) {
+				$recursive = $existing->isRecursive();
+				break;
+			}
+		}
+		$update = self::getUpdateForTitle( $title, $recursive );
 		if ( $update !== null ) {
 			// Wipe out the default LinksUpdate.
 			// FIXME: This may cancel updates added by other extensions.
