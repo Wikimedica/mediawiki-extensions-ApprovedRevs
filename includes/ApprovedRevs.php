@@ -635,7 +635,11 @@ class ApprovedRevs {
 		} else {
 			$pageDataUpdater->grabCurrentRevision();
 		}
-		$pageDataUpdater->prepareUpdate( $revRecord );
+		// Only the data derived from the approved revision is recomputed: no
+		// revision is created, so announcing a page update would record a
+		// phantom edit (recent changes, edit counts), built from a revision
+		// that has no summary (MediaWiki 1.45 then fails in recent changes).
+		$pageDataUpdater->prepareUpdate( $revRecord, [ 'emitEvents' => false ] );
 		$pageDataUpdater->doUpdates();
 	}
 

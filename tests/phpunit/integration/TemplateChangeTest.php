@@ -19,22 +19,17 @@ class TemplateChangeTest extends MediaWikiIntegrationTestCase {
 
 	/**
 	 * A page whose latest revision is by someone who cannot approve, and was
-	 * approved afterwards: ApprovedRevs replaces its links updates. (Created
-	 * by that user rather than edited over an approved revision: such an edit
-	 * runs ApprovedRevs::doPageUpdates(), which fails under MediaWiki 1.45.)
+	 * approved afterwards: ApprovedRevs replaces its links updates.
 	 */
 	private function approvedPageByNonApprover( string $name, string $text ): Title {
 		$sysop = $this->getTestSysop()->getUser();
 		$title = Title::makeTitle( NS_MAIN, $name );
+		$this->editPage( $title, $text . "\n\nPremière version.", 'Création', NS_MAIN, $sysop );
 		$editor = $this->getMutableTestUser( [ 'experienced-editor' ] )->getUser();
 		$this->assertFalse( ApprovedRevs::userCanApprove( $editor, $title ) );
-		$status = $this->editPage( $title, $text, 'Création', NS_MAIN, $editor );
+		$status = $this->editPage( $title, $text, 'Modification', NS_MAIN, $editor );
 		$this->assertStatusGood( $status );
-		ApprovedRevs::setApprovedRevID( $title, $status->getNewRevision()->getId(), $sysop, true );
-		// The links were stored from the blank content of an unapproved page:
-		// refresh them from the approved revision.
-		$this->getServiceContainer()->getWikiPageFactory()->newFromTitle( $title )
-			->doSecondaryDataUpdates( [ 'recursive' => false ] );
+		ApprovedRevs::setApprovedRevID( $title, $status->getNewRevision()->getId(), $sysop );
 		$this->runJobs();
 		return $title;
 	}
@@ -73,6 +68,34 @@ class TemplateChangeTest extends MediaWikiIntegrationTestCase {
 
 		$queue = $this->getServiceContainer()->getJobQueueGroup()->get( 'refreshLinks' );
 		$this->assertSame( 0, $queue->getSize(), 'no refresh of the pages transcluding it was queued' );
+	}
+
+	/**
+	 * An edit over an approved revision by someone who cannot approve leaves
+	 * the approved revision in place, and recent changes show that one edit
+	 * with its own summary: the update ApprovedRevs runs for the approved
+	 * revision is not announced as another edit.
+	 */
+	public function testAnEditOverAnApprovedRevisionIsRecordedOnce() {
+		$sysop = $this->getTestSysop()->getUser();
+		$title = Title::makeTitle( NS_MAIN, 'ARPendingEdit' );
+		$approved = $this->editPage( $title, 'Version approuvée.', 'Création', NS_MAIN, $sysop )
+			->getNewRevision()->getId();
+		$editor = $this->getMutableTestUser( [ 'experienced-editor' ] )->getUser();
+
+		$status = $this->editPage( $title, 'Version en attente.', 'Proposition', NS_MAIN, $editor );
+		$this->assertStatusGood( $status );
+		$this->runJobs();
+
+		$this->assertSame( $approved, ApprovedRevs::getApprovedRevID( $title ) );
+		$comments = $this->getDb()->newSelectQueryBuilder()
+			->select( 'comment_text' )
+			->from( 'recentchanges' )
+			->join( 'comment', null, 'comment_id = rc_comment_id' )
+			->where( [ 'rc_namespace' => NS_MAIN, 'rc_title' => 'ARPendingEdit' ] )
+			->orderBy( 'rc_id' )
+			->caller( __METHOD__ )->fetchFieldValues();
+		$this->assertSame( [ 'Création', 'Proposition' ], $comments );
 	}
 
 	/** @return string[] */
